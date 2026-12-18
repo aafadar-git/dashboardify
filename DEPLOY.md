@@ -1,3 +1,31 @@
+# Dashboardify — Deploying
+
+Two live paths: **Cloudflare Workers** (deployed and public) and
+**Railway** (the Bun server). Both run the same actions, schema, and
+client; only the host and database driver differ.
+
+## Cloudflare Workers — live
+
+**Public URL: https://dashboardify.theafadar.workers.dev**
+
+- Build the bundle: `bun run build:worker` (builds the client, inlines
+  it into the Worker, and bundles `worker/src/index.ts` to
+  `worker/dist/worker.js`).
+- Data layer: the app's SQLite database lives in a single Durable
+  Object's storage (`drizzle-orm/durable-sqlite`), provisioned through
+  the account's Cloudflare API tooling. Migrations and the four sample
+  dashboards seed automatically on first use, exactly as on Bun.
+  (Cloudflare D1 was evaluated first; the account's API token has no
+  D1 scope, so the Durable Object — which the tooling already
+  provisions — carries the database instead.)
+- `worker/wrangler.toml` records the same shape for wrangler deploys.
+- Optional secrets on the Worker: `GEMINI_API_KEY` (AI suggestions,
+  discovery scoring, dig) and `BRAVE_API_KEY` (web search). Without
+  them the gallery, dashboards, and scoring work; AI/search actions
+  report that they are not configured.
+
+---
+
 # Dashboardify — Deploying to Railway
 
 A click-by-click guide. No commands to type anywhere: the repo already

@@ -1,0 +1,23 @@
+# Dashboardify on Cloudflare Workers.
+# The live deployment is uploaded through the account's API tooling
+# (single module: worker/dist/worker.js, built by `bun run build:worker`);
+# this file records the same shape for wrangler-based deploys.
+name = "dashboardify"
+main = "dist/worker.js"
+compatibility_date = "2026-11-28"
+
+# The app's database is a SQLite-backed Durable Object (one instance,
+# named "main"). The binding/class names are the ones the account's
+# deploy tooling provisions.
+[durable_objects]
+bindings = [{ name = "SSE_HUB", class_name = "SseHub" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SseHub"]
+
+# Optional secrets (set with `wrangler secret put` or the dashboard):
+#   GEMINI_API_KEY — AI setup suggestions, discovery scoring, dig
+#   BRAVE_API_KEY  — web search for discovery and enrichment
+# Without them the app still serves the gallery and dashboards; the AI
+# actions report that they are not configured.
