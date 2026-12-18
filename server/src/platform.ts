@@ -4,7 +4,7 @@
 // the server. Without a key the corresponding feature reports a clear
 // configuration error instead of failing obscurely.
 
-import type { z } from "zod";
+import { z } from "zod";
 import type { WebSearchResult } from "./runtime";
 
 function braveKey(): string {
@@ -62,27 +62,76 @@ export async function webSearch(
 
 async function geminiGenerate(prompt: string): Promise<string> {
   const key = geminiKey();
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
-      }),
-    },
-  );
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 200);
-    throw new Error(`AI request failed (${res.status}): ${detail}`);
+  // Gemini intermittently answers 503 (model under high demand) or 429
+  // (rate limit) on an otherwise valid request; retry those with a
+  // short backoff before surfacing the error.
+  const backoffMs = [1000, 3000];
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
+        }),
+      },
+    );
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 200);
+      const retryable = res.status === 503 || res.status === 429;
+      if (retryable && attempt < backoffMs.length) {
+        await new Promise((r) => setTimeout(r, backoffMs[attempt]));
+        continue;
+      }
+      throw new Error(`AI request failed (${res.status}): ${detail}`);
+    }
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    };
+    return (
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? ""
+    );
   }
-  const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-  };
-  return (
-    data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? ""
-  );
+}
+
+// Models sometimes wrap JSON in markdown fences despite the JSON
+// response mode; strip a leading/trailing fence before parsing.
+function stripCodeFences(text: string): string {
+  const t = text.trim();
+  if (!t.startsWith("```")) return t;
+  return t
+    .replace(/^```[a-zA-Z]*\s*\n?/, "")
+    .replace(/\n?```\s*$/, "")
+    .trim();
+}
+
+// Compact, model-actionable rendering of why a response failed: the
+// JSON.parse message, or the first few zod issues as "path: message".
+function describeParseError(e: unknown): string {
+  if (e instanceof z.ZodError) {
+    const issues = e.issues
+      .slice(0, 8)
+      .map(
+        (i) =>
+          `${i.path.length ? i.path.join(".") : "(root)"}: ${i.message}`,
+      )
+      .join("; ");
+    return `Response did not match the required shape — ${issues}`;
+  }
+  if (e instanceof Error) return e.message;
+  return String(e);
+}
+
+// Compact JSON-schema rendering of the expected shape, for retries.
+function schemaHint(schema: z.ZodType): string {
+  try {
+    const json = JSON.stringify(z.toJSONSchema(schema));
+    return json.length > 3000 ? json.slice(0, 3000) : json;
+  } catch {
+    return "";
+  }
 }
 
 // Mirrors the hosted inference contract the actions were written against:
@@ -97,15 +146,20 @@ export async function inferenceComplete(
     );
   }
   let text = await geminiGenerate(prompt);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const parsed: unknown = JSON.parse(text);
+      const parsed: unknown = JSON.parse(stripCodeFences(text));
       return schema ? schema.parse(parsed) : parsed;
-    } catch {
-      if (attempt === 1) break;
+    } catch (e) {
+      if (attempt === 2) break;
+      const hint = schema ? schemaHint(schema) : "";
       text = await geminiGenerate(
         prompt +
-          "\n\nImportant: return ONLY a single valid JSON value matching the requested shape — no commentary, no markdown fences.",
+          "\n\nImportant: return ONLY a single valid JSON value matching the requested shape — no commentary, no markdown fences." +
+          `\n\nYour previous response was rejected: ${describeParseError(e).slice(0, 600)}` +
+          (hint
+            ? `\n\nThe exact JSON schema your response must match:\n${hint}`
+            : ""),
       );
     }
   }

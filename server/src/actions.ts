@@ -1862,8 +1862,18 @@ async function discoverForDashboard(
   const searchSettled = await Promise.allSettled(
     useQueries.map((q) => ctx.tool.web_search(q)),
   );
+  let firstSearchError = "";
   for (const s of searchSettled) {
-    if (s.status !== "fulfilled") continue;
+    if (s.status !== "fulfilled") {
+      // Keep the first failure (its message carries the HTTP status,
+      // e.g. "Web search failed (401).") so an all-queries failure can
+      // be told apart from a genuinely empty result set below.
+      if (!firstSearchError) {
+        firstSearchError =
+          s.reason instanceof Error ? s.reason.message : String(s.reason);
+      }
+      continue;
+    }
     const results = s.value.content?.results ?? [];
     for (const r of results) {
       if (!r.url) continue;
@@ -1880,6 +1890,11 @@ async function discoverForDashboard(
   }
   const found = [...foundByUrl.values()].slice(0, 50);
   if (found.length === 0) {
+    if (firstSearchError) {
+      throw new Error(
+        `The web search itself failed, so discovery could not run: ${firstSearchError}`,
+      );
+    }
     throw new Error(
       "Search came back empty for this dashboard's keywords. Try adding a focus phrase, or check the keywords in Edit setup.",
     );
