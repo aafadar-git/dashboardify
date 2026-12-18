@@ -1,0 +1,63 @@
+/* App-shell layout: the root fills the viewport and scrolls itself; the
+   inner column reserves the device safe areas and carries the theme
+   background. Mirrors the shell the app was designed against. */
+
+#root {
+  inset: 0;
+  overflow: auto;
+  position: fixed;
+  scrollbar-width: none;
+}
+
+#root::-webkit-scrollbar {
+  display: none;
+}
+
+.app-root[data-app-root] {
+  box-sizing: border-box;
+  min-height: 100%;
+  min-height: 100dvh;
+  padding-bottom: max(
+    var(--bottom-padding, 0px),
+    var(--twsa-safe-area-inset-bottom, 0px)
+  );
+  background: var(--bg, #f4f7fb);
+  color: var(--text, #0f172a);
+}
+
+[data-dialog-scroll="1"] {
+  max-height: calc(100dvh - 1rem);
+  overflow-y: auto;
+}
+
+:is([role="dialog"], [role="alertdialog"], dialog).pb-safe,
+:is([role="dialog"], [role="alertdialog"], dialog) .pb-safe {
+  padding-bottom: max(var(--twsa-safe-area-inset-bottom, 0px), 1.25rem);
+}
+
+[data-table-scroll="1"] {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (prefers-color-scheme: dark) {
+  .app-root[data-app-root] {
+    background: var(--bg, #0c111b);
+    color: var(--text, #e5eef9);
+  }
+
+  .recharts-default-tooltip:is(
+      [style*="background-color: rgb(255, 255, 255)"],
+      [style*="background-color: #fff"],
+      [style*="background-color: #ffffff"],
+      [style*="background-color: white"]
+    ) {
+    background-color: var(--surface, #1a1a1a) !important;
+    border-color: var(--border, #2d2d2d) !important;
+    color: var(--text, #f0f0f0) !important;
+  }
+
+  :where(.recharts-tooltip-item, .recharts-tooltip-label) {
+    color: var(--foreground, var(--text, #f0f0f0)) !important;
+  }
+}
